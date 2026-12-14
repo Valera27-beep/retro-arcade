@@ -16,6 +16,12 @@ class Input:
 
     # Map keyboard keys to the same actions that the controller sends.
     WASD = {pygame.K_w: "up", pygame.K_s: "down", pygame.K_a: "left", pygame.K_d: "right"}
+    WASD_POSITIONS = {
+        pygame.KSCAN_W: pygame.K_w,
+        pygame.KSCAN_A: pygame.K_a,
+        pygame.KSCAN_S: pygame.K_s,
+        pygame.KSCAN_D: pygame.K_d,
+    }
     KEYS = {**WASD, pygame.K_UP: "up", pygame.K_DOWN: "down",
             pygame.K_LEFT: "left", pygame.K_RIGHT: "right", pygame.K_RETURN: "select",
             pygame.K_SPACE: "select", pygame.K_ESCAPE: "back", pygame.K_F11: "fullscreen"}
@@ -73,6 +79,12 @@ class Input:
             return [f"p2_{direction}" for direction in directions]
         return []
 
+    def key_for_event(self, event):
+        if event.key in self.KEYS:
+            return event.key
+        # Some layouts report a different key code for the same physical WASD key.
+        return self.WASD_POSITIONS.get(getattr(event, "scancode", 0), event.key)
+
     def actions(self, events, *, two_player=False):
         # The menu and Tron use actions that fire once per press or stick movement.
         actions = []
@@ -80,14 +92,15 @@ class Input:
             if event.type == pygame.QUIT:
                 actions.append("quit")
             elif event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
-                action = self.KEYS.get(event.key)
+                key = self.key_for_event(event)
+                action = self.KEYS.get(key)
                 if action:
-                    if two_player and event.key in self.WASD:
+                    if two_player and key in self.WASD:
                         action = f"p2_{action}"
                     actions.append(action)
-                    self.held.add(event.key)
+                    self.held.add(key)
             elif event.type == pygame.KEYUP:
-                self.held.discard(event.key)
+                self.held.discard(self.key_for_event(event))
             elif event.type == pygame.WINDOWFOCUSLOST:
                 # Clear held input when the window loses focus to prevent stuck controls.
                 self.held.clear()

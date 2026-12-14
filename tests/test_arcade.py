@@ -73,6 +73,28 @@ class ArcadeTests(unittest.TestCase):
         controls.actions([pygame.event.Event(pygame.WINDOWFOCUSLOST)])
         self.assertEqual(controls.drive(), (0, 0))
 
+    def test_localized_wasd_sends_player_two_turns(self):
+        controls = Input()
+        keys = (
+            (ord("ц"), pygame.KSCAN_W, "p2_up"),
+            (pygame.K_UNKNOWN, pygame.KSCAN_A, "p2_left"),
+            (ord("ы"), pygame.KSCAN_S, "p2_down"),
+            (pygame.K_UNKNOWN, pygame.KSCAN_D, "p2_right"),
+        )
+        for keycode, scancode, direction in keys:
+            with self.subTest(scancode=scancode):
+                event = pygame.event.Event(pygame.KEYDOWN, key=keycode, scancode=scancode)
+                self.assertEqual(controls.actions([event], two_player=True), [direction])
+
+    def test_driving_releases_a_localized_key(self):
+        controls = Input()
+        press = pygame.event.Event(pygame.KEYDOWN, key=ord("ц"), scancode=pygame.KSCAN_W)
+        release = pygame.event.Event(pygame.KEYUP, key=pygame.K_UNKNOWN, scancode=pygame.KSCAN_W)
+        controls.actions([press])
+        self.assertEqual(controls.drive(), (1, 0))
+        controls.actions([release])
+        self.assertEqual(controls.drive(), (0, 0))
+
     def test_analog_driving_hat_neutral_and_unplug(self):
         controls = Input()
         events = [pygame.event.Event(pygame.JOYAXISMOTION, instance_id=1, axis=i, value=v)
@@ -175,13 +197,15 @@ class ArcadeTests(unittest.TestCase):
         app.input.joysticks.update({5: object(), 12: object()})
         app.input.fill_joystick_slots()
 
-        def key(code):
-            return pygame.event.Event(pygame.KEYDOWN, key=code)
+        def key(code, **attributes):
+            return pygame.event.Event(pygame.KEYDOWN, key=code, **attributes)
 
         def frames():
-            # Start and queue both turns in the same frame.
-            yield 0, [key(code) for code in (pygame.K_RIGHT, pygame.K_DOWN, pygame.K_DOWN, pygame.K_RIGHT,
-                                             pygame.K_DOWN, pygame.K_RETURN, pygame.K_UP, pygame.K_s)]
+            # Start and queue keyboard turns for both players in the same frame.
+            events = [key(code) for code in (pygame.K_RIGHT, pygame.K_DOWN, pygame.K_DOWN, pygame.K_RIGHT,
+                                              pygame.K_DOWN, pygame.K_RETURN, pygame.K_UP)]
+            events.append(key(pygame.K_UNKNOWN, scancode=pygame.KSCAN_S))
+            yield 0, events
             game = app.scene
             self.assertIsInstance(game, TronArena)
             self.assertEqual(game.mode, TWO_PLAYERS)
@@ -189,10 +213,13 @@ class ArcadeTests(unittest.TestCase):
             yield COUNTDOWN_MS + STEP_MS, []
             self.assertEqual((game.round.player.direction, game.round.ai.direction), ("up", "down"))
 
+            yield STEP_MS, [key(pygame.K_d)]
+            self.assertEqual(game.round.ai.direction, "right")
+
             first = pygame.event.Event(pygame.JOYHATMOTION, instance_id=5, hat=0, value=(-1, 0))
-            second = pygame.event.Event(pygame.JOYAXISMOTION, instance_id=12, axis=0, value=1)
+            second = pygame.event.Event(pygame.JOYAXISMOTION, instance_id=12, axis=1, value=1)
             yield STEP_MS, [first, second]
-            self.assertEqual((game.round.player.direction, game.round.ai.direction), ("left", "right"))
+            self.assertEqual((game.round.player.direction, game.round.ai.direction), ("left", "down"))
             yield 0, [key(pygame.K_ESCAPE)]
             self.assertIs(app.scene, app.menu)
             self.assertEqual(app.menu.values, [1, 1, 1])
