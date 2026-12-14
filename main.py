@@ -1,14 +1,16 @@
 """Retro Arcade: a small, offline Pygame scene-based arcade shell."""
 import pygame
 
+from tron_scene import TronArena
+
 WIDTH, HEIGHT = 960, 540
-GAMES = ("Retro Racers", "Tron Arena")
+GAMES = ("Retro Racers", TronArena.game)
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 MODES = ("Single Player",)  # Two-player support is optional and not implemented.
 
 
 class Input:
-    """Convert keyboard and joystick events into one-shot menu actions."""
+    """Convert keyboard and joystick events into one-shot scene actions."""
 
     KEYS = {pygame.K_UP: "up", pygame.K_w: "up", pygame.K_DOWN: "down",
             pygame.K_s: "down", pygame.K_LEFT: "left", pygame.K_a: "left",
@@ -77,7 +79,11 @@ class Menu:
             options = (GAMES, DIFFICULTIES, MODES)[self.row]
             self.values[self.row] = (self.values[self.row] + (-1 if action == "left" else 1)) % len(options)
         elif action == "select" and self.row == 3:
-            app.scene = Placeholder(GAMES[self.values[0]], DIFFICULTIES[self.values[1]], MODES[self.values[2]])
+            game, difficulty, mode = GAMES[self.values[0]], DIFFICULTIES[self.values[1]], MODES[self.values[2]]
+            if game == TronArena.game:
+                app.scene = TronArena(difficulty, mode)
+            else:
+                app.scene = Placeholder(game, difficulty, mode)
         elif action == "back":
             app.running = False
 
@@ -140,6 +146,7 @@ class App:
 
     def run(self):
         while self.running:
+            elapsed_ms = self.clock.tick(60)
             for action in self.input.actions(pygame.event.get()):
                 if action == "quit":
                     self.running = False
@@ -148,6 +155,8 @@ class App:
                     self.set_display()
                 else:
                     self.scene.handle(action, self)
+            if hasattr(self.scene, "update"):
+                self.scene.update(elapsed_ms)
             self.scene.draw(self.canvas, self.fonts)
             size = self.screen.get_size()
             scale = min(size[0] / WIDTH, size[1] / HEIGHT)
@@ -156,7 +165,6 @@ class App:
             image = pygame.transform.scale(self.canvas, target)
             self.screen.blit(image, image.get_rect(center=(size[0] // 2, size[1] // 2)))
             pygame.display.flip()
-            self.clock.tick(60)
         pygame.quit()
 
 
