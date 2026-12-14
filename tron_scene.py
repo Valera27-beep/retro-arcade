@@ -9,6 +9,7 @@ COUNTDOWN_MS = 3000
 STEP_MS = 100
 RESULT_MS = 1500
 WINS = 3
+TWO_PLAYERS = "Two Players"
 
 CELL = 14
 FIELD = pygame.Rect(25, 79, COLS * CELL, ROWS * CELL)
@@ -66,6 +67,7 @@ class TronArena:
 
     def __init__(self, difficulty, mode):
         self.difficulty, self.mode = difficulty, mode
+        self.two_player = mode == TWO_PLAYERS
         self.grid = make_grid()
         self.restart()
 
@@ -80,6 +82,7 @@ class TronArena:
         # A fresh Round starts with two riders on a clean board.
         self.round = Round()
         self.turn = None
+        self.opponent_turn = None
         self.result = None
         self.phase = "countdown"
         self.remaining_ms = COUNTDOWN_MS
@@ -91,7 +94,7 @@ class TronArena:
             if action == "select":
                 self.restart()
         elif self.paused:
-            if action in ("up", "down"):
+            if action in ("up", "down", "p2_up", "p2_down"):
                 self.restart_selected = not self.restart_selected
             elif action == "select":
                 if self.restart_selected:
@@ -100,10 +103,14 @@ class TronArena:
                     self.paused = False
         elif action == "select":
             self.paused = True
-        elif self.phase in ("playing", "countdown") and self.round.player.can_turn(action):
-            # Save the latest legal turn for the next move. Compare it to the last
-            # actual heading so two quick presses cannot produce a U-turn.
-            self.turn = action
+        elif self.phase in ("playing", "countdown"):
+            # Compare input with the last actual heading so quick presses cannot reverse a rider.
+            if self.round.player.can_turn(action):
+                self.turn = action
+            elif self.two_player and action.startswith("p2_"):
+                direction = action.removeprefix("p2_")
+                if self.round.ai.can_turn(direction):
+                    self.opponent_turn = direction
 
     def update(self, elapsed_ms):
         if self.paused or self.phase == "match_over":
@@ -118,9 +125,11 @@ class TronArena:
                 self.phase = "playing"
                 self.remaining_ms = STEP_MS
             else:
-                ai_turn = self.round.ai_direction(self.difficulty)
-                self.result = self.round.step(self.turn, ai_turn)
+                # Both modes share the same collision rules. Only the source of the second turn changes.
+                opponent_turn = self.opponent_turn if self.two_player else self.round.ai_direction(self.difficulty)
+                self.result = self.round.step(self.turn, opponent_turn)
                 self.turn = None
+                self.opponent_turn = None
                 if self.result is None:
                     self.remaining_ms = STEP_MS
                     continue
@@ -141,9 +150,9 @@ class TronArena:
         surface.blit(self.grid, FIELD)
         # Keep the riders and the trail glow inside the board.
         surface.set_clip(FIELD)
-        player, ai = self.round.player, self.round.ai
+        player, opponent = self.round.player, self.round.ai
         draw_cycle(surface, player, self.turn or player.direction, CYAN)
-        draw_cycle(surface, ai, ai.direction, ORANGE)
+        draw_cycle(surface, opponent, self.opponent_turn or opponent.direction, ORANGE)
         surface.set_clip(None)
         pygame.draw.rect(surface, (63, 89, 120), FIELD.inflate(4, 4), 2)
         for x, sign, color in ((FIELD.left - 2, 1, CYAN), (FIELD.right + 1, -1, ORANGE)):
@@ -157,7 +166,8 @@ class TronArena:
         for x in (24, 35, 46):
             pygame.draw.polygon(surface, CYAN, [(x, 51), (x + 9, 26), (x + 16, 26), (x + 7, 51)])
         label(surface, body, self.game.upper(), 160, 39)
-        for key, name, sign, color in (("player", "YOU", -1, CYAN), ("ai", "AI", 1, ORANGE)):
+        names = ("P1", "P2") if self.two_player else ("YOU", "AI")
+        for key, name, sign, color in (("player", names[0], -1, CYAN), ("ai", names[1], 1, ORANGE)):
             x = 480 + sign * 105
             label(surface, small, name, x, 30, color)
             for i in range(WINS):
@@ -166,8 +176,11 @@ class TronArena:
             label(surface, title, str(self.scores[key]), 480 + sign * 40, 40, color)
         for y in (33, 47):
             pygame.draw.circle(surface, MUTED, (480, y), 3)
-        label(surface, small, "DIFFICULTY", 755, 39, MUTED)
-        label(surface, body, self.difficulty.upper(), 873, 39)
+        if self.two_player:
+            label(surface, body, TWO_PLAYERS.upper(), 815, 39)
+        else:
+            label(surface, small, "DIFFICULTY", 755, 39, MUTED)
+            label(surface, body, self.difficulty.upper(), 873, 39)
 
     def draw_overlay(self, surface, fonts):
         if not self.paused and self.phase == "playing":
@@ -199,9 +212,14 @@ class TronArena:
         elif self.phase == "match_over":
             label(surface, small, "MATCH OVER", x, y - 25, MUTED)
             won = self.result == "player"
-            label(surface, title, "YOU WIN" if won else "AI WINS", x, y + 15, CYAN if won else ORANGE)
+            if self.two_player:
+                text = "P1 WINS" if won else "P2 WINS"
+            else:
+                text = "YOU WIN" if won else "AI WINS"
+            label(surface, title, text, x, y + 15, CYAN if won else ORANGE)
         else:
-            text, color = {"player": ("ROUND WON", CYAN), "ai": ("ROUND LOST", ORANGE),
+            text, color = {"player": ("P1 WINS ROUND" if self.two_player else "ROUND WON", CYAN),
+                           "ai": ("P2 WINS ROUND" if self.two_player else "ROUND LOST", ORANGE),
                            "draw": ("DRAW", WHITE)}[self.result]
             label(surface, body, text, x, y - 13, color)
             label(surface, small, "NEXT ROUND", x, y + 23, MUTED)
@@ -215,6 +233,10 @@ class TronArena:
 
         if self.phase == "match_over":
             hint(25, "ENTER / BUTTON 1", "Restart match")
+        elif self.two_player and not self.paused:
+            hint(25, "ARROWS / PAD 1", "P1")
+            hint(250, "WASD / PAD 2", "P2")
+            hint(460, "ENTER / BUTTON 1", "Pause")
         else:
             hint(25, "ARROWS / STICK", "Choose" if self.paused else "Steer")
             hint(363, "ENTER / BUTTON 1", "Select" if self.paused else "Pause")

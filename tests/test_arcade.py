@@ -8,7 +8,7 @@ import pygame
 from main import App, Input, Menu
 from racers import COUNTDOWN_MS as RACE_COUNTDOWN_MS
 from racers_scene import RetroRacers
-from tron_scene import COUNTDOWN_MS, STEP_MS, TronArena
+from tron_scene import COUNTDOWN_MS, STEP_MS, TWO_PLAYERS, TronArena
 
 
 class ArcadeTests(unittest.TestCase):
@@ -34,7 +34,9 @@ class ArcadeTests(unittest.TestCase):
         self.assertIs(app.scene, menu)
         menu.row = 0
         menu.handle("left", app)
-        menu.row = 3
+        menu.handle("down", app)
+        menu.handle("down", app)
+        self.assertEqual(menu.row, 3)  # Retro Racers has no mode row.
         menu.handle("select", app)
         self.assertIsInstance(app.scene, RetroRacers)
         self.assertEqual(app.scene.game, "Retro Racers")
@@ -84,6 +86,19 @@ class ArcadeTests(unittest.TestCase):
         for value in ((-1, 1), (1, -1), (0, 0)):
             controls.actions([pygame.event.Event(pygame.JOYHATMOTION, instance_id=2, hat=0, value=value)])
             self.assertEqual(controls.drive(), (value[1], value[0]))
+
+    def test_second_controller_keeps_its_player_when_first_unplugs(self):
+        controls = Input()
+        controls.joysticks.update({5: object(), 12: object(), 20: object()})
+        controls.fill_joystick_slots()
+
+        def left(device):
+            return pygame.event.Event(pygame.JOYHATMOTION, instance_id=device, hat=0, value=(-1, 0))
+
+        self.assertEqual(controls.actions([left(20)], two_player=True), [])
+        unplug = pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=5)
+        self.assertEqual(controls.actions([unplug, left(12)], two_player=True), ["p2_left"])
+        self.assertEqual(controls.joystick_slots, [20, 12])
 
     def test_race_pause_resume_restart_and_return(self):
         app = App()
@@ -146,6 +161,46 @@ class ArcadeTests(unittest.TestCase):
 
         def tick(fps):
             self.assertEqual(fps, 60)
+            elapsed, events = next(script)
+            for event in events:
+                pygame.event.post(event)
+            return elapsed
+
+        app.clock = SimpleNamespace(tick=tick)
+        app.run()
+        self.assertFalse(app.running)
+
+    def test_two_player_tron_through_menu_with_keyboard_and_two_controllers(self):
+        app = App()
+        app.input.joysticks.update({5: object(), 12: object()})
+        app.input.fill_joystick_slots()
+
+        def key(code):
+            return pygame.event.Event(pygame.KEYDOWN, key=code)
+
+        def frames():
+            # Start and queue both turns in the same frame.
+            yield 0, [key(code) for code in (pygame.K_RIGHT, pygame.K_DOWN, pygame.K_DOWN, pygame.K_RIGHT,
+                                             pygame.K_DOWN, pygame.K_RETURN, pygame.K_UP, pygame.K_s)]
+            game = app.scene
+            self.assertIsInstance(game, TronArena)
+            self.assertEqual(game.mode, TWO_PLAYERS)
+            self.assertEqual(app.menu.choices()[1], ())
+            yield COUNTDOWN_MS + STEP_MS, []
+            self.assertEqual((game.round.player.direction, game.round.ai.direction), ("up", "down"))
+
+            first = pygame.event.Event(pygame.JOYHATMOTION, instance_id=5, hat=0, value=(-1, 0))
+            second = pygame.event.Event(pygame.JOYAXISMOTION, instance_id=12, axis=0, value=1)
+            yield STEP_MS, [first, second]
+            self.assertEqual((game.round.player.direction, game.round.ai.direction), ("left", "right"))
+            yield 0, [key(pygame.K_ESCAPE)]
+            self.assertIs(app.scene, app.menu)
+            self.assertEqual(app.menu.values, [1, 1, 1])
+            yield 0, [key(pygame.K_ESCAPE)]
+
+        script = frames()
+
+        def tick(_fps):
             elapsed, events = next(script)
             for event in events:
                 pygame.event.post(event)

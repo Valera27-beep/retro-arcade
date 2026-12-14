@@ -3,7 +3,7 @@ from unittest.mock import patch
 
 from main import DIFFICULTIES
 from tron import COLS, ROWS, DIRECTIONS, SPACE_LIMIT, Cycle, Round, neighbor, reachable_space
-from tron_scene import COUNTDOWN_MS, RESULT_MS, STEP_MS, TronArena
+from tron_scene import COUNTDOWN_MS, RESULT_MS, STEP_MS, TWO_PLAYERS, TronArena
 
 
 def board(player, ai):
@@ -188,6 +188,48 @@ class MatchTests(unittest.TestCase):
         self.assertFalse(game.paused)
         self.assertEqual(game.phase, "countdown")
         self.assertEqual(len(game.round.occupied), 2)
+
+
+class TwoPlayerTests(unittest.TestCase):
+    def test_both_riders_use_independent_turns_and_neither_can_reverse(self):
+        game = TronArena("Hard", TWO_PLAYERS)
+        p1_start = game.round.player.head
+        p2_start = game.round.ai.head
+
+        with patch.object(Round, "ai_direction") as decide:
+            game.handle("up", None)
+            game.handle("p2_down", None)
+            game.handle("left", None)  # P1 is still facing right.
+            game.handle("p2_right", None)  # P2 is still facing left.
+            game.update(COUNTDOWN_MS + STEP_MS)
+            self.assertEqual(game.round.player.head, neighbor(p1_start, "up"))
+            self.assertEqual(game.round.ai.head, neighbor(p2_start, "down"))
+
+            game.handle("p2_right", None)
+            game.update(STEP_MS)
+            self.assertEqual(game.round.player.head, (p1_start[0], p1_start[1] - 2))
+            self.assertEqual(game.round.ai.head, (p2_start[0] + 1, p2_start[1] + 1))
+            decide.assert_not_called()
+
+    def test_player_two_can_win_three_rounds_and_restart_the_match(self):
+        game = TronArena("Medium", TWO_PLAYERS)
+        for wins in range(1, 4):
+            game.round = board(Cycle((2, 0), "up"), Cycle((5, 6), "left"))
+            game.handle("p2_down", None)
+            game.update(COUNTDOWN_MS + STEP_MS)
+            self.assertEqual(game.round.ai.head, (5, 7))
+            self.assertEqual(game.scores, {"player": 0, "ai": wins})
+            if wins < 3:
+                self.assertEqual(game.phase, "round_over")
+                game.update(RESULT_MS)
+                self.assertEqual(game.phase, "countdown")
+                self.assertIsNone(game.opponent_turn)
+
+        self.assertEqual(game.phase, "match_over")
+        self.assertEqual(game.result, "ai")
+        game.handle("select", None)
+        self.assertEqual(game.scores, {"player": 0, "ai": 0})
+        self.assertEqual(game.phase, "countdown")
 
 
 if __name__ == "__main__":
