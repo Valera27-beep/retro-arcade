@@ -1,16 +1,17 @@
 """Retro Arcade: a small, offline Pygame scene-based arcade shell."""
 import pygame
 
+from racers_scene import RetroRacers
 from tron_scene import TronArena
 
 WIDTH, HEIGHT = 960, 540
-GAMES = ("Retro Racers", TronArena.game)
+GAMES = (RetroRacers.game, TronArena.game)
 DIFFICULTIES = ("Easy", "Medium", "Hard")
 MODES = ("Single Player",)  # Two-player support is optional and not implemented.
 
 
 class Input:
-    """Convert keyboard and joystick events into one-shot scene actions."""
+    """Provide one-shot scene actions and continuous directions for driving."""
 
     KEYS = {pygame.K_UP: "up", pygame.K_w: "up", pygame.K_DOWN: "down",
             pygame.K_s: "down", pygame.K_LEFT: "left", pygame.K_a: "left",
@@ -20,6 +21,7 @@ class Input:
     def __init__(self):
         pygame.joystick.init()
         self.joysticks = {}
+        self.held = set()
         self.axes = {}
         self.hats = {}
         for index in range(pygame.joystick.get_count()):
@@ -30,6 +32,27 @@ class Input:
         joystick.init()
         self.joysticks[joystick.get_instance_id()] = joystick
 
+    def drive(self):
+        """Return signed throttle (up positive) and steering (right positive)."""
+        held = {self.KEYS[key] for key in self.held}
+        steer = ("right" in held) - ("left" in held)
+        throttle = ("up" in held) - ("down" in held)
+        for x, y in self.hats.values():
+            steer = steer or x
+            throttle = throttle or y
+        for (_, axis), value in self.axes.items():
+            if abs(value) < 0.15:
+                continue
+            if axis == 0 and abs(value) > abs(steer):
+                steer = value
+            if axis == 1 and abs(value) > abs(throttle):
+                throttle = -value
+        return throttle, steer
+
+    @staticmethod
+    def axis_direction(value):
+        return 1 if value > 0.6 else -1 if value < -0.6 else 0
+
     def actions(self, events):
         actions = []
         for event in events:
@@ -39,6 +62,13 @@ class Input:
                 action = self.KEYS.get(event.key)
                 if action:
                     actions.append(action)
+                    self.held.add(event.key)
+            elif event.type == pygame.KEYUP:
+                self.held.discard(event.key)
+            elif event.type == pygame.WINDOWFOCUSLOST:
+                self.held.clear()
+                self.axes.clear()
+                self.hats.clear()
             elif event.type == pygame.JOYDEVICEADDED:
                 self.add(event.device_index)
             elif event.type == pygame.JOYDEVICEREMOVED:
@@ -59,11 +89,11 @@ class Input:
                 self.hats[key] = event.value
             elif event.type == pygame.JOYAXISMOTION and event.axis in (0, 1):
                 key = (event.instance_id, event.axis)
-                direction = 1 if event.value > 0.6 else -1 if event.value < -0.6 else 0
-                if direction and direction != self.axes.get(key, 0):
+                direction = self.axis_direction(event.value)
+                if direction and direction != self.axis_direction(self.axes.get(key, 0)):
                     actions.append(("right" if direction > 0 else "left") if event.axis == 0
                                    else ("down" if direction > 0 else "up"))
-                self.axes[key] = direction
+                self.axes[key] = event.value
         return actions
 
 
@@ -83,7 +113,7 @@ class Menu:
             if game == TronArena.game:
                 app.scene = TronArena(difficulty, mode)
             else:
-                app.scene = Placeholder(game, difficulty, mode)
+                app.scene = RetroRacers(difficulty, mode, app.input)
         elif action == "back":
             app.running = False
 
@@ -102,23 +132,6 @@ class Menu:
                     (255, 218, 90) if self.row == 3 else (225, 230, 245))
         center_text(surface, small, "Arrows / stick: navigate   Enter / button 1: select", (480, 469), (150, 164, 190))
         center_text(surface, small, "Esc / button 2: quit   F11: fullscreen", (480, 502), (150, 164, 190))
-
-
-class Placeholder:
-    def __init__(self, game, difficulty, mode):
-        self.game, self.difficulty, self.mode = game, difficulty, mode
-
-    def handle(self, action, app):
-        if action in ("back", "select"):
-            app.scene = app.menu
-
-    def draw(self, surface, fonts):
-        title, body, small = fonts
-        surface.fill((12, 16, 34))
-        center_text(surface, title, self.game.upper(), (480, 130), (72, 229, 222))
-        center_text(surface, body, "Coming in a later phase", (480, 240), (225, 230, 245))
-        center_text(surface, small, f"{self.difficulty}  |  {self.mode}", (480, 300), (255, 218, 90))
-        center_text(surface, small, "Esc / button 2: return to menu", (480, 450), (150, 164, 190))
 
 
 def center_text(surface, font, text, center, color):

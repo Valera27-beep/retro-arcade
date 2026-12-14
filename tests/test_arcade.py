@@ -5,7 +5,9 @@ from types import SimpleNamespace
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import pygame
-from main import App, Input, Menu, Placeholder
+from main import App, Input, Menu
+from racers import COUNTDOWN_MS as RACE_COUNTDOWN_MS
+from racers_scene import RetroRacers
 from tron_scene import COUNTDOWN_MS, STEP_MS, TronArena
 
 
@@ -18,7 +20,7 @@ class ArcadeTests(unittest.TestCase):
 
     def test_both_games_and_selections_survive_return(self):
         menu = Menu()
-        app = SimpleNamespace(menu=menu, scene=menu, running=True)
+        app = SimpleNamespace(menu=menu, scene=menu, running=True, input=Input())
         menu.handle("right", app)  # Tron Arena
         menu.handle("down", app)
         menu.handle("right", app)  # Hard
@@ -34,7 +36,7 @@ class ArcadeTests(unittest.TestCase):
         menu.handle("left", app)
         menu.row = 3
         menu.handle("select", app)
-        self.assertIsInstance(app.scene, Placeholder)
+        self.assertIsInstance(app.scene, RetroRacers)
         self.assertEqual(app.scene.game, "Retro Racers")
         self.assertEqual(app.scene.difficulty, "Hard")
 
@@ -55,6 +57,60 @@ class ArcadeTests(unittest.TestCase):
         pygame.event.post(pygame.event.Event(pygame.QUIT))
         app.run()
         self.assertFalse(app.running)
+
+    def test_driving_keeps_independent_keys_and_handles_release(self):
+        controls = Input()
+        controls.actions([pygame.event.Event(pygame.KEYDOWN, key=k)
+                          for k in (pygame.K_UP, pygame.K_w, pygame.K_a)])
+        self.assertEqual(controls.drive(), (1, -1))
+        controls.actions([pygame.event.Event(pygame.KEYUP, key=pygame.K_UP)])
+        self.assertEqual(controls.drive(), (1, -1))
+        controls.actions([pygame.event.Event(pygame.KEYUP, key=pygame.K_w),
+                          pygame.event.Event(pygame.KEYDOWN, key=pygame.K_s)])
+        self.assertEqual(controls.drive(), (-1, -1))
+        controls.actions([pygame.event.Event(pygame.WINDOWFOCUSLOST)])
+        self.assertEqual(controls.drive(), (0, 0))
+
+    def test_analog_driving_hat_neutral_and_unplug(self):
+        controls = Input()
+        events = [pygame.event.Event(pygame.JOYAXISMOTION, instance_id=1, axis=i, value=v)
+                  for i, v in enumerate((0.35, -0.8))]
+        self.assertEqual(controls.actions(events), ["up"])
+        self.assertEqual(controls.drive(), (0.8, 0.35))
+        controls.actions([pygame.event.Event(pygame.JOYAXISMOTION, instance_id=1, axis=0, value=0.05)])
+        self.assertEqual(controls.drive(), (0.8, 0))
+        controls.actions([pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=1)])
+        self.assertEqual(controls.drive(), (0, 0))
+        for value in ((-1, 1), (1, -1), (0, 0)):
+            controls.actions([pygame.event.Event(pygame.JOYHATMOTION, instance_id=2, hat=0, value=value)])
+            self.assertEqual(controls.drive(), (value[1], value[0]))
+
+    def test_race_pause_resume_restart_and_return(self):
+        app = App()
+        app.menu.row = 3
+        app.menu.handle("select", app)
+        game = app.scene
+        game.update(800)
+        game.handle("select", app)
+        game.update(5000)
+        self.assertEqual(game.race.countdown_ms, RACE_COUNTDOWN_MS - 800)
+        game.handle("select", app)
+        app.input.actions([pygame.event.Event(pygame.KEYDOWN, key=pygame.K_w)])
+        game.update(RACE_COUNTDOWN_MS - 800 + 1500)
+        self.assertGreater(game.race.player.passed, 0)
+        game.handle("select", app)
+        positions = [c.pos.copy() for c in game.race.cars]
+        game.update(5000)
+        self.assertEqual(game.race.elapsed_ms, 1500)
+        self.assertEqual([c.pos for c in game.race.cars], positions)
+        game.handle("down", app)
+        game.handle("select", app)
+        self.assertFalse(game.paused)
+        self.assertEqual(game.race.elapsed_ms, 0)
+        self.assertEqual(game.race.countdown_ms, RACE_COUNTDOWN_MS)
+        self.assertTrue(all(c.passed == 0 and c.speed == 0 for c in game.race.cars))
+        game.handle("back", app)
+        self.assertIs(app.scene, app.menu)
 
     def test_tron_through_shared_loop_with_keyboard_and_joystick(self):
         app = App()
