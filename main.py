@@ -1,0 +1,165 @@
+"""Retro Arcade: a small, offline Pygame scene-based arcade shell."""
+import pygame
+
+WIDTH, HEIGHT = 960, 540
+GAMES = ("Retro Racers", "Tron Arena")
+DIFFICULTIES = ("Easy", "Medium", "Hard")
+MODES = ("Single Player",)  # Two-player support is optional and not implemented.
+
+
+class Input:
+    """Convert keyboard and joystick events into one-shot menu actions."""
+
+    KEYS = {pygame.K_UP: "up", pygame.K_w: "up", pygame.K_DOWN: "down",
+            pygame.K_s: "down", pygame.K_LEFT: "left", pygame.K_a: "left",
+            pygame.K_RIGHT: "right", pygame.K_d: "right", pygame.K_RETURN: "select",
+            pygame.K_SPACE: "select", pygame.K_ESCAPE: "back", pygame.K_F11: "fullscreen"}
+
+    def __init__(self):
+        pygame.joystick.init()
+        self.joysticks = {}
+        self.axes = {}
+        self.hats = {}
+        for index in range(pygame.joystick.get_count()):
+            self.add(index)
+
+    def add(self, index):
+        joystick = pygame.joystick.Joystick(index)
+        joystick.init()
+        self.joysticks[joystick.get_instance_id()] = joystick
+
+    def actions(self, events):
+        actions = []
+        for event in events:
+            if event.type == pygame.QUIT:
+                actions.append("quit")
+            elif event.type == pygame.KEYDOWN and not getattr(event, "repeat", False):
+                action = self.KEYS.get(event.key)
+                if action:
+                    actions.append(action)
+            elif event.type == pygame.JOYDEVICEADDED:
+                self.add(event.device_index)
+            elif event.type == pygame.JOYDEVICEREMOVED:
+                self.joysticks.pop(event.instance_id, None)
+                self.axes = {key: value for key, value in self.axes.items() if key[0] != event.instance_id}
+                self.hats = {key: value for key, value in self.hats.items() if key[0] != event.instance_id}
+            elif event.type == pygame.JOYBUTTONDOWN:
+                if event.button in (0, 1):
+                    actions.append("select" if event.button == 0 else "back")
+            elif event.type == pygame.JOYHATMOTION:
+                key = (event.instance_id, event.hat)
+                old = self.hats.get(key, (0, 0))
+                x, y = event.value
+                if x != old[0] and x:
+                    actions.append("right" if x > 0 else "left")
+                if y != old[1] and y:
+                    actions.append("up" if y > 0 else "down")
+                self.hats[key] = event.value
+            elif event.type == pygame.JOYAXISMOTION and event.axis in (0, 1):
+                key = (event.instance_id, event.axis)
+                direction = 1 if event.value > 0.6 else -1 if event.value < -0.6 else 0
+                if direction and direction != self.axes.get(key, 0):
+                    actions.append(("right" if direction > 0 else "left") if event.axis == 0
+                                   else ("down" if direction > 0 else "up"))
+                self.axes[key] = direction
+        return actions
+
+
+class Menu:
+    def __init__(self):
+        self.row = 0
+        self.values = [0, 1, 0]
+
+    def handle(self, action, app):
+        if action in ("up", "down"):
+            self.row = (self.row + (-1 if action == "up" else 1)) % 4
+        elif action in ("left", "right") and self.row < 3:
+            options = (GAMES, DIFFICULTIES, MODES)[self.row]
+            self.values[self.row] = (self.values[self.row] + (-1 if action == "left" else 1)) % len(options)
+        elif action == "select" and self.row == 3:
+            app.scene = Placeholder(GAMES[self.values[0]], DIFFICULTIES[self.values[1]], MODES[self.values[2]])
+        elif action == "back":
+            app.running = False
+
+    def draw(self, surface, fonts):
+        title, body, small = fonts
+        surface.fill((12, 16, 34))
+        center_text(surface, title, "RETRO ARCADE", (480, 70), (72, 229, 222))
+        labels = ("GAME", "DIFFICULTY", "MODE")
+        options = (GAMES, DIFFICULTIES, MODES)
+        for i, label in enumerate(labels):
+            value = options[i][self.values[i]]
+            text = f"{label}:  < {value} >" if len(options[i]) > 1 else f"{label}:  {value}"
+            color = (255, 218, 90) if self.row == i else (225, 230, 245)
+            center_text(surface, body, ("> " if self.row == i else "") + text, (480, 175 + i * 65), color)
+        center_text(surface, body, "> START" if self.row == 3 else "START", (480, 390),
+                    (255, 218, 90) if self.row == 3 else (225, 230, 245))
+        center_text(surface, small, "Arrows / stick: navigate   Enter / button 1: select", (480, 469), (150, 164, 190))
+        center_text(surface, small, "Esc / button 2: quit   F11: fullscreen", (480, 502), (150, 164, 190))
+
+
+class Placeholder:
+    def __init__(self, game, difficulty, mode):
+        self.game, self.difficulty, self.mode = game, difficulty, mode
+
+    def handle(self, action, app):
+        if action in ("back", "select"):
+            app.scene = app.menu
+
+    def draw(self, surface, fonts):
+        title, body, small = fonts
+        surface.fill((12, 16, 34))
+        center_text(surface, title, self.game.upper(), (480, 130), (72, 229, 222))
+        center_text(surface, body, "Coming in a later phase", (480, 240), (225, 230, 245))
+        center_text(surface, small, f"{self.difficulty}  |  {self.mode}", (480, 300), (255, 218, 90))
+        center_text(surface, small, "Esc / button 2: return to menu", (480, 450), (150, 164, 190))
+
+
+def center_text(surface, font, text, center, color):
+    image = font.render(text, True, color)
+    surface.blit(image, image.get_rect(center=center))
+
+
+class App:
+    def __init__(self, fullscreen=False):
+        pygame.init()
+        self.fullscreen = fullscreen
+        self.set_display()
+        pygame.display.set_caption("Retro Arcade")
+        self.canvas = pygame.Surface((WIDTH, HEIGHT))
+        self.fonts = (pygame.font.Font(None, 64), pygame.font.Font(None, 38), pygame.font.Font(None, 26))
+        self.input = Input()
+        self.menu = Menu()
+        self.scene = self.menu
+        self.clock = pygame.time.Clock()
+        self.running = True
+
+    def set_display(self):
+        self.screen = pygame.display.set_mode((0, 0) if self.fullscreen else (WIDTH, HEIGHT),
+                                              pygame.FULLSCREEN if self.fullscreen else 0)
+
+    def run(self):
+        while self.running:
+            for action in self.input.actions(pygame.event.get()):
+                if action == "quit":
+                    self.running = False
+                elif action == "fullscreen":
+                    self.fullscreen = not self.fullscreen
+                    self.set_display()
+                else:
+                    self.scene.handle(action, self)
+            self.scene.draw(self.canvas, self.fonts)
+            size = self.screen.get_size()
+            scale = min(size[0] / WIDTH, size[1] / HEIGHT)
+            target = (max(1, int(WIDTH * scale)), max(1, int(HEIGHT * scale)))
+            self.screen.fill((0, 0, 0))
+            image = pygame.transform.scale(self.canvas, target)
+            self.screen.blit(image, image.get_rect(center=(size[0] // 2, size[1] // 2)))
+            pygame.display.flip()
+            self.clock.tick(60)
+        pygame.quit()
+
+
+if __name__ == "__main__":
+    import sys
+    App(fullscreen="--fullscreen" in sys.argv).run()
