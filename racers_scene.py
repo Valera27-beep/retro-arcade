@@ -20,10 +20,12 @@ def label(surface, font, text, x, y, color=WHITE):
 
 
 def clock_text(ms):
+    # Show elapsed time as minutes:seconds.hundredths.
     return f"{ms // 60000}:{ms // 1000 % 60:02}.{ms // 10 % 100:02}"
 
 
 def make_car(color):
+    # Draw a right-facing car on a transparent surface so it can rotate during play.
     car = pygame.Surface((30, 18), pygame.SRCALPHA)
     shade = tuple(c // 2 for c in color)
     light = tuple((255 + c) // 2 for c in color)
@@ -48,6 +50,7 @@ def make_car(color):
 
 def make_circuit():
     """Draw the stationary scenery once per scene, using a local random source."""
+    # A fixed seed gives every race the same scenery and keeps it separate from gameplay RNG.
     rng = Random(21)
     field = pygame.Surface((960, 540))
     field.fill((32, 113, 84))
@@ -76,7 +79,7 @@ def make_circuit():
             pygame.draw.rect(field, rng.choice((*COLORS, WHITE, INK)), (x, y, 4, 5))
     pygame.draw.rect(field, (199, 222, 222), (363, 195, 234, 8))
 
-    # Offset both sides of the same centerline used for off-road physics.
+    # Use the same centerline as the road physics. Move sideways from it to draw each edge.
     normals = [(PATH[(i + 1) % len(PATH)] - PATH[i - 1]).normalize().rotate(90)
                for i in range(len(PATH))]
 
@@ -120,11 +123,13 @@ class RetroRacers:
         self.restart()
 
     def restart(self):
+        # Reset the race state and keep the track image and car sprites.
         self.race = Race(self.difficulty)
         self.paused = False
         self.restart_selected = False
 
     def handle(self, action, app):
+        # This handles one-off actions. Driving is read separately in update().
         if action == "back":
             app.scene = app.menu
         elif action == "select":
@@ -137,6 +142,7 @@ class RetroRacers:
 
     def update(self, elapsed_ms):
         if not self.paused and not self.race.finished:
+            # drive() gives (throttle, steering). Unpack them into the simulation.
             self.race.update(elapsed_ms, *self.controls.drive())
 
     def draw(self, surface, fonts):
@@ -147,12 +153,14 @@ class RetroRacers:
         for car in reversed(self.race.cars):
             if car.finish_ms is not None:
                 continue
+            # Pygame rotates images counterclockwise. Race angles increase clockwise.
             image = pygame.transform.rotate(self.sprites[car.number], -car.angle)
             rect = image.get_rect(center=car.pos)
             pygame.draw.ellipse(surface, (28, 38, 48), rect.move(2, 3).inflate(-2, -2))
             surface.blit(image, rect)
         if player.finish_ms is None:
             x, y = player.pos
+            # Move the player's arrow below the car if the top edge or a rival is in the way.
             below = y < 90 or (y < 470 and any(
                 car.finish_ms is None and car.pos.distance_to((x, y - 20)) < 20
                 for car in self.race.cars[1:]))
@@ -196,6 +204,7 @@ class RetroRacers:
                     pygame.draw.rect(surface, CYAN, (22 + col * 7 - row * 2, 17 + row * 7, 7, 7))
         label(surface, body, "RETRO RACERS", 173, 22)
         label(surface, small, self.difficulty.upper(), 173, 47, MUTED)
+        # laps counts completed laps. The display shows the lap the player is driving.
         stats = ((342, "POSITION", f"{race.standings().index(player) + 1} / 4"),
                  (488, "LAP", f"{min(player.laps + 1, LAPS)} / {LAPS}"),
                  (648, "SPEED", f"{round(player.speed)} KM/H"),
@@ -231,6 +240,7 @@ class RetroRacers:
 
     def draw_results(self, surface, fonts):
         pygame.draw.rect(surface, INK, (260, 128, 440, 290), border_radius=7)
+        # The panel opens when the player finishes and becomes final when all cars finish.
         title = "FINAL STANDINGS" if self.race.finished else "FINISHED"
         label(surface, fonts[1], title, 480, 167)
         for rank, car in enumerate(self.race.standings(), 1):

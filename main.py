@@ -4,6 +4,7 @@ import pygame
 from racers_scene import RetroRacers
 from tron_scene import TronArena
 
+# The menu and both games draw on a 960×540 canvas at any window size.
 WIDTH, HEIGHT = 960, 540
 GAMES = (RetroRacers.game, TronArena.game)
 DIFFICULTIES = ("Easy", "Medium", "Hard")
@@ -13,6 +14,7 @@ MODES = ("Single Player",)  # Two-player support is optional and not implemented
 class Input:
     """Provide one-shot scene actions and continuous directions for driving."""
 
+    # Map keyboard keys to the same actions that the controller sends.
     KEYS = {pygame.K_UP: "up", pygame.K_w: "up", pygame.K_DOWN: "down",
             pygame.K_s: "down", pygame.K_LEFT: "left", pygame.K_a: "left",
             pygame.K_RIGHT: "right", pygame.K_d: "right", pygame.K_RETURN: "select",
@@ -34,12 +36,14 @@ class Input:
 
     def drive(self):
         """Return signed throttle (up positive) and steering (right positive)."""
+        # Held keys let the player accelerate and steer at the same time.
         held = {self.KEYS[key] for key in self.held}
         steer = ("right" in held) - ("left" in held)
         throttle = ("up" in held) - ("down" in held)
         for x, y in self.hats.values():
             steer = steer or x
             throttle = throttle or y
+        # Ignore small stick movements so the car does not steer on its own.
         for (_, axis), value in self.axes.items():
             if abs(value) < 0.15:
                 continue
@@ -54,6 +58,7 @@ class Input:
         return 1 if value > 0.6 else -1 if value < -0.6 else 0
 
     def actions(self, events):
+        # The menu and Tron use actions that fire once per press or stick movement.
         actions = []
         for event in events:
             if event.type == pygame.QUIT:
@@ -66,6 +71,7 @@ class Input:
             elif event.type == pygame.KEYUP:
                 self.held.discard(event.key)
             elif event.type == pygame.WINDOWFOCUSLOST:
+                # Clear held input when the window loses focus to prevent stuck controls.
                 self.held.clear()
                 self.axes.clear()
                 self.hats.clear()
@@ -88,6 +94,7 @@ class Input:
                     actions.append("up" if y > 0 else "down")
                 self.hats[key] = event.value
             elif event.type == pygame.JOYAXISMOTION and event.axis in (0, 1):
+                # Fire an action at the stick threshold. Save its exact position for driving.
                 key = (event.instance_id, event.axis)
                 direction = self.axis_direction(event.value)
                 if direction and direction != self.axis_direction(self.axes.get(key, 0)):
@@ -100,6 +107,7 @@ class Input:
 class Menu:
     def __init__(self):
         self.row = 0
+        # Selected indexes for game, difficulty and mode. Medium is the default difficulty.
         self.values = [0, 1, 0]
 
     def handle(self, action, app):
@@ -109,6 +117,7 @@ class Menu:
             options = (GAMES, DIFFICULTIES, MODES)[self.row]
             self.values[self.row] = (self.values[self.row] + (-1 if action == "left" else 1)) % len(options)
         elif action == "select" and self.row == 3:
+            # START opens a new game scene with the selected settings.
             game, difficulty, mode = GAMES[self.values[0]], DIFFICULTIES[self.values[1]], MODES[self.values[2]]
             if game == TronArena.game:
                 app.scene = TronArena(difficulty, mode)
@@ -148,6 +157,7 @@ class App:
         self.canvas = pygame.Surface((WIDTH, HEIGHT))
         self.fonts = (pygame.font.Font(None, 64), pygame.font.Font(None, 38), pygame.font.Font(None, 26))
         self.input = Input()
+        # Keep the same menu object so its settings survive a return from either game.
         self.menu = Menu()
         self.scene = self.menu
         self.clock = pygame.time.Clock()
@@ -159,6 +169,8 @@ class App:
 
     def run(self):
         while self.running:
+            # Each frame reads input, updates the current scene and draws it.
+            # tick caps the loop at 60 FPS and returns the milliseconds since the last frame.
             elapsed_ms = self.clock.tick(60)
             for action in self.input.actions(pygame.event.get()):
                 if action == "quit":
@@ -171,6 +183,7 @@ class App:
             if hasattr(self.scene, "update"):
                 self.scene.update(elapsed_ms)
             self.scene.draw(self.canvas, self.fonts)
+            # Scale the canvas to fit the window and fill any extra space with black.
             size = self.screen.get_size()
             scale = min(size[0] / WIDTH, size[1] / HEIGHT)
             target = (max(1, int(WIDTH * scale)), max(1, int(HEIGHT * scale)))
@@ -181,6 +194,7 @@ class App:
         pygame.quit()
 
 
+# Start the app when this file runs directly. Tests can import the classes separately.
 if __name__ == "__main__":
     import sys
     App(fullscreen="--fullscreen" in sys.argv).run()

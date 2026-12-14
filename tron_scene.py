@@ -4,6 +4,7 @@ import pygame
 from tron import COLS, ROWS, DIRECTIONS, Round
 
 
+# The scene times the countdown, the interval between moves and the result screen.
 COUNTDOWN_MS = 3000
 STEP_MS = 100
 RESULT_MS = 1500
@@ -32,6 +33,7 @@ def make_grid():
 
 
 def center(cell):
+    # Convert a board cell like (2, 3) to the center of that cell in screen pixels.
     x, y = cell
     return FIELD.x + x * CELL + CELL // 2, FIELD.y + y * CELL + CELL // 2
 
@@ -39,6 +41,7 @@ def center(cell):
 def draw_cycle(surface, cycle, direction, color):
     glow = tuple(c // 3 for c in color)
     if len(cycle.trail) > 1:
+        # Draw the same trail at three widths to make a bright center with a glow.
         points = [center(cell) for cell in cycle.trail]
         pygame.draw.lines(surface, glow, False, points, 11)
         pygame.draw.lines(surface, color, False, points, 5)
@@ -67,12 +70,14 @@ class TronArena:
         self.restart()
 
     def restart(self):
+        # Restarting the match clears the score. Starting the next round keeps it.
         self.scores = {"player": 0, "ai": 0}
         self.paused = False
         self.restart_selected = False
         self.start_round()
 
     def start_round(self):
+        # A fresh Round starts with two riders on a clean board.
         self.round = Round()
         self.turn = None
         self.result = None
@@ -96,13 +101,15 @@ class TronArena:
         elif action == "select":
             self.paused = True
         elif self.phase in ("playing", "countdown") and self.round.player.can_turn(action):
-            # Validate against the last actual move, even with multiple inputs per tick.
+            # Save the latest legal turn for the next move. Compare it to the last
+            # actual heading so two quick presses cannot produce a U-turn.
             self.turn = action
 
     def update(self, elapsed_ms):
         if self.paused or self.phase == "match_over":
             return
-        # Carry excess time across ticks and phase changes, including slow frames.
+        # remaining_ms counts down to the next change. A slow frame can cover
+        # several moves or the end of one phase and the start of the next.
         while elapsed_ms >= self.remaining_ms:
             elapsed_ms -= self.remaining_ms
             if self.phase == "round_over":
@@ -117,6 +124,7 @@ class TronArena:
                 if self.result is None:
                     self.remaining_ms = STEP_MS
                     continue
+                # Only a round winner scores. A draw still shows the result before the next round.
                 if self.result != "draw":
                     self.scores[self.result] += 1
                     if self.scores[self.result] == WINS:
@@ -131,6 +139,7 @@ class TronArena:
         surface.fill(BACKGROUND)
         self.draw_score(surface, fonts)
         surface.blit(self.grid, FIELD)
+        # Keep the riders and the trail glow inside the board.
         surface.set_clip(FIELD)
         player, ai = self.round.player, self.round.ai
         draw_cycle(surface, player, self.turn or player.direction, CYAN)
