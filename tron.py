@@ -4,6 +4,7 @@ import random
 
 
 COLS, ROWS = 65, 29
+# Each direction moves one cell. In screen coordinates, y grows downward.
 DIRECTIONS = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
 OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
 SPACE_LIMIT = 128
@@ -16,12 +17,14 @@ def neighbor(cell, direction):
 
 
 def free(cell, occupied):
+    # A cell is safe if it is inside the board and outside both riders' trails.
     x, y = cell
     return 0 <= x < COLS and 0 <= y < ROWS and cell not in occupied
 
 
 def reachable_space(start, occupied):
     """Count connected free cells, stopping early in large open areas."""
+    # Explore neighboring cells with a queue. Stop at SPACE_LIMIT to limit work per move.
     seen = {start}
     frontier = deque([start])
     while frontier:
@@ -38,6 +41,7 @@ def reachable_space(start, occupied):
 
 class Cycle:
     def __init__(self, start, direction):
+        # The last cell in the trail doubles as the rider's current position.
         self.trail = [start]
         self.direction = direction
 
@@ -46,6 +50,7 @@ class Cycle:
         return self.trail[-1]
 
     def can_turn(self, direction):
+        # A rider can keep going or turn sideways. A U-turn would hit its own trail.
         return direction in DIRECTIONS and direction != OPPOSITE[self.direction]
 
     def target(self, turn):
@@ -62,6 +67,7 @@ class Round:
 
     def step(self, player_turn, ai_turn):
         """Resolve both moves against the same board, including both old heads."""
+        # Choose both destinations before adding either one to the board.
         player = self.player.target(player_turn)
         ai = self.ai.target(ai_turn)
         if player == ai:
@@ -86,6 +92,7 @@ class Round:
 
     def ai_direction(self, difficulty):
         heading = self.ai.direction
+        # All difficulties start with the same list of legal, currently empty destinations.
         moves = [d for d in DIRECTIONS if self.ai.can_turn(d)
                  and free(neighbor(self.ai.head, d), self.occupied)]
         if not moves:
@@ -110,10 +117,11 @@ class Round:
                 if not free(cell, self.occupied):
                     break
                 clear += 1
-            # Avoid a possible head-on without reading the player's pending turn.
+            # A cell next to the player could be their next destination too.
             px, py = self.player.head
             contested = abs(target[0] - px) + abs(target[1] - py) == 1
             space = reachable_space(target, self.occupied) if difficulty == "Hard" else 0
+            # Compare left to right: head-on risk, room on Hard, exits, clear path, then heading.
             return not contested, space, exits, clear, direction == heading
 
         random.shuffle(moves)  # Break equal scores without always favoring up.
