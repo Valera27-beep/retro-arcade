@@ -151,6 +151,8 @@ def separate(a, b):
         if overlap > 0.5:
             a.speed *= 0.94
             b.speed *= 0.94
+            return True
+    return False
 
 
 class Race:
@@ -161,6 +163,7 @@ class Race:
         self.countdown_ms = COUNTDOWN_MS
         self.elapsed_ms = 0
         self.remainder_ms = 0
+        self.last_player_impact_ms = None
 
     @property
     def finished(self):
@@ -198,10 +201,17 @@ class Race:
                 car.drive(*ai_controls(car, self.difficulty, self.elapsed_ms))
 
         for a, b in combinations(active, 2):
-            separate(a, b)
+            player_contact = a is self.player or b is self.player
+            if separate(a, b) and player_contact and max(a.speed, b.speed) >= 35:
+                self.last_player_impact_ms = self.elapsed_ms
         for car, old in zip(active, previous):
             car.pos.x = min(945, max(15, car.pos.x))
             car.pos.y = min(481, max(79, car.pos.y))
+            if car is self.player and car.speed >= 35 and (
+                (car.pos.x in (15, 945) and car.pos.x != old.x)
+                or (car.pos.y in (79, 481) and car.pos.y != old.y)
+            ):
+                self.last_player_impact_ms = self.elapsed_ms
             car.check_gate(old, self.elapsed_ms)
 
     def update(self, elapsed_ms, throttle=0, steering=0):
